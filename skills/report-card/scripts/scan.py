@@ -27,7 +27,7 @@ try:  # Python 3.11+
 except Exception:  # pragma: no cover - older Python
     tomllib = None
 
-VERSION = "0.1.1"
+VERSION = "0.1.2"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 MAX_READ = 2_000_000  # bytes; larger files are only measured, not read in full
 
@@ -1270,17 +1270,243 @@ def load_config() -> dict:
     }
 
 
-GRADE_COLOR = {"A": "#15803d", "B": "#4d7c0f", "C": "#b45309", "D": "#c2410c", "F": "#b91c1c", "Not graded": "#66665f"}
+GRADE_CLASS = {"A": "g-a", "B": "g-b", "C": "g-c", "D": "g-d", "F": "g-f", "Not graded": "g-n"}
+MONTH_ABBR = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+REPORT_CSS = """
+:root {
+  color-scheme: light;
+  --bg: #f5f2ee; --paper: #fffdfa; --ink: #1a1714; --muted: #5a5552; --faint: #8c8580;
+  --line: #e6dfd5; --line-soft: #efe9e1; --track: #ece6dd; --teal: #1e4d47; --teal-ink: #ffffff;
+  --g-a: #1f6b4e; --g-b: #4d7424; --g-c: #a36a00; --g-d: #c04f17; --g-f: #b3261e; --g-n: #8c8580;
+  --serif: "Iowan Old Style", "Source Serif 4", "Source Serif Pro", Charter, "Bitstream Charter", Georgia, serif;
+  --sans: "Inter Tight", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.55 var(--sans); -webkit-font-smoothing: antialiased; }
+li, p, td, h1, h3 { overflow-wrap: anywhere; }
+a { color: inherit; }
+.g-a { --g: var(--g-a); } .g-b { --g: var(--g-b); } .g-c { --g: var(--g-c); }
+.g-d { --g: var(--g-d); } .g-f { --g: var(--g-f); } .g-n { --g: var(--g-n); }
+main { max-width: 920px; margin: 0 auto; padding: 28px 20px 56px; }
+
+.topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--muted); margin-bottom: 18px; }
+.brand { display: inline-flex; align-items: center; gap: 9px; font-weight: 650; color: var(--ink); letter-spacing: -0.005em; }
+.brand svg { width: 22px; height: 22px; border-radius: 6px; flex: none; }
+.topbar .by a { text-decoration: none; border-bottom: 1px solid var(--line); }
+
+.sheet { background: var(--paper); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 1px 0 rgba(26,23,20,.03), 0 12px 32px -18px rgba(26,23,20,.18); }
+.hero { position: relative; overflow: hidden; display: grid; grid-template-columns: auto 1fr; gap: 28px; align-items: center; padding: 34px 36px 28px; }
+.hero::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 4px; background: var(--g); }
+.mark { position: relative; width: 168px; height: 168px; flex: none; }
+.mark svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.mark .ring-track { stroke: var(--track); }
+.mark .ring-fill { stroke: var(--g); }
+.mark .letter { position: absolute; inset: 0; display: grid; place-items: center; font: 600 96px/1 var(--serif); color: var(--g); letter-spacing: -0.04em; padding-bottom: 6px; }
+.eyebrow { margin: 0 0 6px; font-size: 12px; font-weight: 650; letter-spacing: .09em; text-transform: uppercase; color: var(--faint); }
+h1 { font: 600 clamp(28px, 4.2vw, 40px)/1.08 var(--serif); letter-spacing: -0.02em; margin: 0 0 10px; text-wrap: balance; }
+h1 em { font-style: normal; color: var(--g); }
+.meta { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 14px; color: var(--muted); margin: 0; padding: 0; list-style: none; }
+.meta li + li::before { content: ""; display: inline-block; width: 3px; height: 3px; border-radius: 50%; background: var(--faint); vertical-align: middle; margin: -2px 10px 0 0; }
+.meta b { color: var(--ink); font-weight: 650; font-variant-numeric: tabular-nums; }
+.trust { display: inline-flex; align-items: center; gap: 8px; margin-top: 16px; padding: 7px 12px 7px 10px; border-radius: 999px; font-size: 13.5px; font-weight: 550; color: var(--teal); background: color-mix(in srgb, var(--teal) 9%, transparent); border: 1px solid color-mix(in srgb, var(--teal) 22%, transparent); }
+.trust svg { width: 15px; height: 15px; flex: none; }
+.caps { margin: 12px 0 0; padding: 0; list-style: none; font-size: 14px; color: var(--muted); }
+.caps li { padding-left: 14px; position: relative; }
+.caps li::before { content: ""; position: absolute; left: 0; top: .62em; width: 6px; height: 6px; border-radius: 50%; background: var(--g-d); }
+
+.subjects { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(5, 1fr); margin: 6px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+.subjects li { padding: 14px 10px 0; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.subjects li + li { border-left: 1px solid var(--line-soft); }
+.subjects span { font-size: 12.5px; color: var(--muted); line-height: 1.25; }
+.subjects b { font: 600 30px/1.1 var(--serif); color: var(--g); }
+.subjects .g-n b { font: 600 13px/2.6 var(--sans); }
+
+section { margin-top: 40px; }
+h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; font: 600 24px/1.2 var(--serif); letter-spacing: -0.01em; margin: 0 0 14px; }
+h2 small { font: 500 13px/1 var(--sans); color: var(--faint); letter-spacing: 0; }
+.muted { color: var(--muted); font-size: 14px; }
+
+.fixes { list-style: none; margin: 0; padding: 0; counter-reset: fix; }
+.fixes li { counter-increment: fix; display: grid; grid-template-columns: 44px 1fr; gap: 4px 14px; padding: 18px 22px 18px 18px; }
+.fixes li + li { border-top: 1px solid var(--line-soft); }
+.fixes li::before { content: counter(fix); grid-row: 1 / span 2; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font: 600 17px/1 var(--serif); background: var(--ink); color: var(--paper); margin-top: 1px; }
+.fix-title { font-weight: 650; font-size: 16.5px; line-height: 1.4; }
+.fix-why { font-size: 14px; color: var(--muted); }
+.tag { display: inline-block; font-size: 11.5px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--faint); margin-right: 8px; }
+.fixes .empty { display: block; padding: 20px 22px; color: var(--muted); }
+.fixes .empty::before { display: none; }
+
+.areas { list-style: none; margin: 0; padding: 0; }
+.area { display: grid; grid-template-columns: 210px 1fr; gap: 6px 28px; padding: 22px 24px; }
+.area + .area { border-top: 1px solid var(--line-soft); }
+.area-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.area h3 { margin: 0; font-size: 16.5px; font-weight: 650; line-height: 1.3; }
+.area .weight { font-size: 13px; color: var(--faint); }
+.chip { flex: none; min-width: 46px; height: 46px; padding: 0 8px; border-radius: 12px; display: grid; place-items: center; font: 600 26px/1 var(--serif); color: var(--g); background: color-mix(in srgb, var(--g) 11%, transparent); border: 1px solid color-mix(in srgb, var(--g) 26%, transparent); }
+.g-n .chip { font: 600 12px/1.15 var(--sans); text-align: center; width: 64px; }
+.bar { display: flex; align-items: center; gap: 12px; margin: 4px 0 12px; }
+.track { position: relative; flex: 1; height: 8px; border-radius: 99px; background: var(--track); overflow: hidden; }
+.fill { position: absolute; inset: 0 auto 0 0; border-radius: 99px; background: var(--g); }
+.track::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent calc(60% - 1px), var(--paper) calc(60% - 1px), var(--paper) 60%, transparent 60%, transparent calc(70% - 1px), var(--paper) calc(70% - 1px), var(--paper) 70%, transparent 70%, transparent calc(80% - 1px), var(--paper) calc(80% - 1px), var(--paper) 80%, transparent 80%, transparent calc(90% - 1px), var(--paper) calc(90% - 1px), var(--paper) 90%, transparent 90%); opacity: .9; }
+.score { font: 600 15px/1 var(--sans); font-variant-numeric: tabular-nums; min-width: 64px; text-align: right; }
+.score small { color: var(--faint); font-weight: 500; }
+.finds { list-style: none; margin: 0; padding: 0; font-size: 14.5px; }
+.finds li { position: relative; padding: 3px 0 3px 26px; }
+.finds li::before { content: ""; position: absolute; left: 2px; top: .62em; width: 14px; height: 14px; border-radius: 50%; }
+.finds li.bad::before { background: color-mix(in srgb, var(--g-d) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--g-d) 40%, transparent); }
+.finds li.bad::after { content: ""; position: absolute; left: 6px; top: calc(.62em + 6px); width: 6px; height: 2px; border-radius: 1px; background: var(--g-d); }
+.finds li.ok { color: var(--muted); }
+.finds li.ok::before { background: color-mix(in srgb, var(--g-a) 15%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--g-a) 38%, transparent); }
+.finds li.ok::after { content: ""; position: absolute; left: 6.5px; top: calc(.62em + 3.5px); width: 3px; height: 6px; border: solid var(--g-a); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.area .aside { margin: 10px 0 0; font-size: 13px; color: var(--faint); }
+
+.notes { list-style: none; margin: 12px 0 0; padding: 0; }
+.notes li { padding: 14px 18px; border-left: 3px solid var(--teal); background: color-mix(in srgb, var(--teal) 6%, transparent); border-radius: 0 10px 10px 0; font-size: 15px; }
+.notes li + li { margin-top: 8px; }
+
+.panel { padding: 6px 4px; }
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 11px 18px; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+th { font-size: 12px; font-weight: 650; letter-spacing: .05em; text-transform: uppercase; color: var(--faint); }
+td.n, th.n { text-align: right; }
+tr:last-child td { border-bottom: 0; }
+.tables { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.scroll table { min-width: 560px; }
+td:first-child { min-width: 170px; }
+code { font: 12.5px/1.5 var(--mono); word-break: break-all; }
+details { margin-top: 12px; font-size: 14px; color: var(--muted); }
+summary { cursor: pointer; font-weight: 600; color: var(--ink); }
+details ul { padding-left: 18px; }
+.est { margin: 12px 0 0; padding-left: 18px; font-size: 13px; color: var(--faint); }
+
+.share-intro { margin: -4px 0 16px; max-width: 62ch; }
+.share { display: grid; grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.18fr); min-height: 440px; overflow: hidden;
+  background: var(--paper); border: 1px solid var(--line); border-radius: 24px; box-shadow: 0 1px 0 rgba(26,23,20,.03), 0 24px 48px -28px rgba(26,23,20,.35); }
+.sc-side { position: relative; display: flex; flex-direction: column; justify-content: space-between; gap: 20px; padding: 30px 30px 26px;
+  background: color-mix(in srgb, var(--g) 9%, var(--paper)); border-right: 1px solid color-mix(in srgb, var(--g) 18%, var(--line)); }
+.sc-side::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 5px; background: var(--g); }
+.sc-head { font: 600 13px/1.3 var(--sans); letter-spacing: .09em; text-transform: uppercase; color: var(--muted); }
+.sc-mark { position: relative; width: 190px; height: 190px; align-self: center; }
+.sc-mark svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.sc-mark .ring-track { stroke: color-mix(in srgb, var(--g) 16%, var(--paper)); }
+.sc-mark .ring-fill { stroke: var(--g); }
+.sc-grade { position: absolute; inset: 0; display: grid; place-items: center; padding-bottom: 8px; font: 600 112px/1 var(--serif); color: var(--g); letter-spacing: -0.04em; }
+.sc-score { text-align: center; font: 600 15px/1 var(--sans); color: var(--ink); font-variant-numeric: tabular-nums; margin-top: -6px; }
+.sc-score::after { content: " / 100"; color: var(--faint); font-weight: 500; }
+.sc-brand { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 650; color: var(--ink); }
+.sc-brand svg { width: 20px; height: 20px; border-radius: 5px; flex: none; }
+.sc-main { display: flex; flex-direction: column; justify-content: center; gap: 30px; padding: 34px 34px; }
+.sc-grades { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.sc-g { display: flex; flex-direction: column; justify-content: space-between; gap: 8px; min-height: 124px; padding: 12px 10px 10px; border-radius: 14px;
+  background: color-mix(in srgb, var(--g) 8%, var(--paper)); border: 1px solid color-mix(in srgb, var(--g) 22%, transparent); }
+.sc-g span { font-size: 12px; line-height: 1.25; color: var(--muted); }
+.sc-g b { font: 600 46px/1 var(--serif); color: var(--g); }
+.sc-g.g-n b { font: 600 12px/1.2 var(--sans); }
+.sc-counts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px 16px; margin: 0; padding: 26px 0 0; border-top: 1px solid var(--line-soft); }
+.sc-c { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.sc-c b { font: 600 32px/1 var(--serif); color: var(--ink); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+.sc-c span { font-size: 12.5px; line-height: 1.3; color: var(--muted); }
+.sc-c.warn b { color: var(--g-f); }
+
+.cta { margin-top: 40px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 24px; padding: 24px 28px; border-radius: 18px; background: #1e4d47; color: #fff; }
+.cta p { margin: 0; }
+.cta .lead { font: 600 21px/1.25 var(--serif); }
+.cta .sub { font-size: 14px; color: rgba(255,255,255,.78); margin-top: 4px; }
+.cta .sub a { color: #fff; }
+.btn { display: inline-block; padding: 11px 18px; border-radius: 999px; background: #f5f2ee; color: #1a1714; font-weight: 650; font-size: 15px; text-decoration: none; white-space: nowrap; }
+
+footer { margin-top: 32px; padding-top: 20px; border-top: 1px solid var(--line); font-size: 13px; color: var(--faint); }
+footer p { margin: 0 0 8px; max-width: 70ch; }
+
+@media (max-width: 720px) {
+  main { padding: 16px 12px 40px; }
+  .hero { grid-template-columns: minmax(0, 1fr); gap: 18px; padding: 26px 20px 20px; }
+  .mark { width: 128px; height: 128px; }
+  .mark .letter { font-size: 72px; }
+  .subjects { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .subjects li { padding: 12px 6px 0; }
+  .subjects li:first-child { padding-left: 0; }
+  .subjects span { font-size: 11px; }
+  .subjects b { font-size: 24px; }
+  .area { grid-template-columns: minmax(0, 1fr); padding: 18px; }
+  .fixes li { grid-template-columns: 34px 1fr; gap: 4px 12px; padding: 16px 18px 16px 14px; }
+  .fixes li::before { width: 28px; height: 28px; font-size: 15px; }
+  th, td { padding: 10px 12px; }
+  .share { grid-template-columns: minmax(0, 1fr); min-height: 0; border-radius: 20px; }
+  .sc-side { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "mark head" "mark score" "mark brand"; align-items: center; gap: 4px 18px; padding: 24px 20px 20px; border-right: 0; border-bottom: 1px solid color-mix(in srgb, var(--g) 18%, var(--line)); }
+  .sc-head { grid-area: head; align-self: end; }
+  .sc-mark { grid-area: mark; width: 112px; height: 112px; }
+  .sc-grade { font-size: 64px; padding-bottom: 5px; }
+  .sc-score { grid-area: score; text-align: left; margin: 0; font-size: 22px; font-family: var(--serif); }
+  .sc-brand { grid-area: brand; align-self: start; margin-top: 6px; }
+  .sc-main { padding: 20px; gap: 20px; }
+  .sc-grades { gap: 6px; }
+  .sc-g { min-height: 84px; padding: 9px 7px 8px; border-radius: 11px; }
+  .sc-g span { font-size: 10.5px; }
+  .sc-g b { font-size: 28px; }
+  .sc-g.g-n b { font-size: 10.5px; }
+  .sc-counts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .sc-c b { font-size: 24px; }
+  .cta { padding: 22px 20px; }
+}
+@media print {
+  body { background: #fff; font-size: 12.5px; }
+  main { max-width: none; padding: 0; }
+  .sheet { box-shadow: none; }
+  .cta, .share-intro, details { display: none; }
+  section, .area, .fixes li, .share { break-inside: avoid; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+"""
+
+LOGO_SVG = ("<svg viewBox='0 0 64 64' aria-hidden='true'><rect width='64' height='64' rx='14' fill='#1a1714'/>"
+            "<path d='M13 46 L24 17 L35 46 M17.5 36 H30.5 M42 31 H56 M49 24 V38' fill='none' stroke='#f5f2ee' "
+            "stroke-width='5.5' stroke-linecap='round' stroke-linejoin='round'/></svg>")
+LOCK_SVG = ("<svg viewBox='0 0 16 16' aria-hidden='true' fill='none' stroke='currentColor' stroke-width='1.6' "
+            "stroke-linecap='round' stroke-linejoin='round'><rect x='3' y='7' width='10' height='7' rx='2'/>"
+            "<path d='M5.5 7V5a2.5 2.5 0 0 1 5 0v2'/></svg>")
 
 
-def share_card_html(share: dict) -> str:
+def _gc(letter: str) -> str:
+    return GRADE_CLASS.get(letter, "g-n")
+
+
+def _nice_date(iso: str) -> str:
+    try:
+        d = dt.date.fromisoformat(iso)
+        return f"{MONTH_ABBR[d.month - 1]} {d.day}, {d.year}"
+    except Exception:
+        return iso
+
+
+def share_card_html(share: dict, score: float | None = None) -> str:
+    """Grades and counts only: no file, folder or project names."""
     e = html.escape
-    rows = "".join(f"<div class='sc-row'><span>{e(k)}</span><b style='color:{GRADE_COLOR[v]}'>{e(v)}</b></div>"
-                   for k, v in share["grades"].items())
-    counts = "".join(f"<div class='sc-row'><span>{e(k)}</span><b>{int(v):,}</b></div>" for k, v in share["counts"].items())
-    return (f"<div class='share' id='share-card'><div class='sc-head'>My AI setup report card</div>"
-            f"<div class='sc-grade' style='color:{GRADE_COLOR[share['overall']]}'>{e(share['overall'])}</div>"
-            f"{rows}<div class='sc-sep'></div>{counts}<div class='sc-foot'>Agent Report Card</div></div>")
+    gc = _gc(share["overall"])
+    grades = "".join(f"<div class='sc-g {_gc(v)}'><span>{e(k)}</span><b>{e(v)}</b></div>"
+                     for k, v in share["grades"].items())
+    counts = "".join(
+        f"<div class='sc-c{' warn' if (k.startswith('Secrets') and int(v)) else ''}'><b>{int(v):,}</b><span>{e(k)}</span></div>"
+        for k, v in share["counts"].items())
+    ring = ""
+    score_line = ""
+    if score is not None:
+        s = max(0.0, min(100.0, float(score)))
+        circ = 326.73
+        ring = (f"<circle class='ring-fill' cx='60' cy='60' r='52' fill='none' stroke-width='6' stroke-linecap='round' "
+                f"stroke-dasharray='{circ * s / 100:.2f} {circ:.2f}'/>")
+        score_line = f"<div class='sc-score'>{s:.0f}</div>"
+    return (f"<div class='share {gc}' id='share-card'>"
+            f"<div class='sc-side'><div class='sc-head'>My AI setup report card</div>"
+            f"<div class='sc-mark'><svg viewBox='0 0 120 120' aria-hidden='true'>"
+            f"<circle class='ring-track' cx='60' cy='60' r='52' fill='none' stroke-width='6'/>{ring}</svg>"
+            f"<div class='sc-grade'>{e(share['overall'])}</div></div>{score_line}"
+            f"<div class='sc-brand'>{LOGO_SVG}Agent Report Card</div></div>"
+            f"<div class='sc-main'><div class='sc-grades'>{grades}</div><div class='sc-counts'>{counts}</div></div></div>")
 
 
 def render_html(r: dict, cfg: dict) -> str:
@@ -1289,138 +1515,144 @@ def render_html(r: dict, cfg: dict) -> str:
     cats = r["categories"]
     tools = " and ".join("Claude Code" if h == "claude" else "Codex" for h in r["hosts"])
     if r["hosts_assumed"]:
-        tools = "no AI tool settings found"
+        tools = "No AI tool settings found"
+    letter = o["letter"]
+    gcls = _gc(letter)
+    article = "an" if letter in ("A", "F") else "a"
+    score = max(0.0, min(100.0, float(o["score"])))
+    circ = 326.73  # 2 * pi * 52
+    dash = f"{circ * score / 100:.2f} {circ:.2f}"
 
-    cat_cards = []
+    subjects = "".join(
+        f"<li class='{_gc(c['letter'])}'><span>{e(c['name'])}</span><b>{e(c['letter'])}</b></li>"
+        for c in cats.values())
+
+    areas = []
     for k, c in cats.items():
         items = [x for x in r["findings"] if x["category"] == k]
         bad = [x for x in items if not x["good"]]
         good = [x for x in items if x["good"]]
-        lis = "".join(f"<li>{e(x['fact'])}</li>" for x in bad[:6]) + "".join(f"<li class='ok'>{e(x['fact'])}</li>" for x in good[:2])
-        sub = (f"Score {c['score']:.0f} of 100 · counts for {c['weight']}%" if c["graded"]
-               else "Left out of the overall grade")
-        gcls = "grade" if c["graded"] else "grade ng"
+        lis = ("".join(f"<li class='bad'>{e(x['fact'])}</li>" for x in bad[:6])
+               + "".join(f"<li class='ok'>{e(x['fact'])}</li>" for x in good[:2]))
+        cc = _gc(c["letter"])
+        if c["graded"]:
+            s = max(0.0, min(100.0, float(c["score"])))
+            weight = f"Counts for {c['weight']}%"
+            meter = (f"<div class='bar'><div class='track' role='img' aria-label='Score {s:.0f} of 100'>"
+                     f"<div class='fill' style='width:{s:.1f}%'></div></div>"
+                     f"<div class='score'>{s:.0f}<small> / 100</small></div></div>")
+        else:
+            weight = "Left out of the overall grade"
+            meter = ""
         extra = ""
         if k == "rules":
-            extra = ("<p class='muted'>This area counts what is in your rules files (size, repeats, old dates, vague words). "
-                     "It cannot judge how well they read. That is what the AI step below is for.</p>")
-        cat_cards.append(
-            f"<div class='card'><div class='card-top'><div><div class='cat'>{e(c['name'])}</div>"
-            f"<div class='muted'>{e(sub)}</div></div>"
-            f"<div class='{gcls}' style='color:{GRADE_COLOR[c['letter']]}'>{e(c['letter'])}</div></div>"
-            f"<ul>{lis or '<li class=ok>Nothing to flag.</li>'}</ul>{extra}</div>")
+            extra = ("<p class='aside'>This area counts what is in your rules files (size, repeats, old dates, vague words). "
+                     "It cannot judge how well they read. That is what the AI step is for.</p>")
+        areas.append(
+            f"<li class='area {cc}'><div class='area-head'><div><h3>{e(c['name'])}</h3>"
+            f"<div class='weight'>{e(weight)}</div></div><div class='chip'>{e(c['letter'])}</div></div>"
+            f"<div>{meter}<ul class='finds'>{lis or '<li class=ok>Nothing to flag.</li>'}</ul>{extra}</div></li>")
 
     fixes = "".join(
-        f"<li><b>{e(x['fix'])}</b><div class='muted'>Why: {e(x['why'])}</div></li>" for x in r["top_fixes"]
-    ) or "<li>Nothing major to fix. Nice work.</li>"
+        f"<li><div class='fix-title'>{e(x['fix'])}</div>"
+        f"<div class='fix-why'><span class='tag'>{e(cats.get(x['category'], {}).get('name', ''))}</span>{e(x['why'])}</div></li>"
+        for x in r["top_fixes"]
+    ) or "<li class='empty'>Nothing major to fix. Nice work.</li>"
 
     rf_rows = "".join(
         f"<tr><td>{e(x['label'])}{(' <span class=muted>(also ' + e(', '.join(x['also'])) + ')</span>') if x['also'] else ''}</td>"
         f"<td>{e(', '.join('Claude' if t == 'claude' else 'Codex' for t in x['tools']))}</td>"
-        f"<td>{x['words']:,}</td><td>{x['tokens']:,}</td><td>{x['dup_lines']}</td></tr>"
+        f"<td class='n'>{x['words']:,}</td><td class='n'>{x['tokens']:,}</td><td class='n'>{x['dup_lines']}</td></tr>"
         for x in r["rules_files"]) or "<tr><td colspan=5>None found.</td></tr>"
     rf_paths = "".join(f"<li><code>{e(x['path'])}</code></li>" for x in r["rules_files"])
 
     ctx_rows = "".join(
-        f"<tr><td>{'Claude Code' if h == 'claude' else 'Codex'}</td><td>{s['skills']}</td><td>{s['plugins']}</td>"
-        f"<td>{s['mcp']}</td><td>{s['load_tokens']:,}</td></tr>" for h, s in r["context"].items())
+        f"<tr><td>{'Claude Code' if h == 'claude' else 'Codex'}</td><td class='n'>{s['skills']}</td><td class='n'>{s['plugins']}</td>"
+        f"<td class='n'>{s['mcp']}</td><td class='n'>{s['load_tokens']:,}</td></tr>" for h, s in r["context"].items())
     cap_notes = "".join(
         f"<li>{'Claude Code' if h == 'claude' else 'Codex'}: "
         + e(s["cap_note"] or "no limit on skill text found, so this estimate may run high") + "</li>"
         for h, s in r["context"].items())
     if cap_notes:
-        cap_notes = ("<ul class='muted'>" + cap_notes + "<li>Each MCP server is counted as about 500 tokens. "
+        cap_notes = ("<ul class='est'>" + cap_notes + "<li>Each MCP server is counted as about 500 tokens. "
                      "This is a rough guess.</li></ul>")
 
     notes = ""
     if r["notes"]:
         sign = {1: "raised by one letter", -1: "lowered by one letter", 0: "not changed"}[o["adjust"]]
         notes = ("<section><h2>Reading your rules</h2><p class='muted'>Your AI read your rules files and added these notes. "
-                 f"This step can move the overall grade by one letter at most. It was {sign}.</p><ul>"
+                 f"This step can move the overall grade by one letter at most. It was {sign}.</p><ul class='notes'>"
                  + "".join(f"<li>{e(n)}</li>" for n in r["notes"]) + "</ul></section>")
-    caps = "".join(f"<p class='muted'>{e(c)}</p>" for c in o["caps"])
+    caps = ""
+    if o["caps"]:
+        caps = "<ul class='caps'>" + "".join(f"<li>{e(c)}</li>" for c in o["caps"]) + "</ul>"
 
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
-<title>Agent Report Card: {e(o['letter'])}</title>
-<style>
-:root {{ color-scheme: light; }}
-* {{ box-sizing: border-box; }}
-body {{ margin: 0; background: #f6f6f4; color: #1c1c1a; font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }}
-header > div:not(.big) {{ min-width: 0; flex: 1 1 220px; }}
-li, p, td {{ overflow-wrap: anywhere; }}
-main {{ max-width: 860px; margin: 0 auto; padding: 24px 16px 48px; }}
-header {{ display: flex; gap: 20px; align-items: center; flex-wrap: wrap; background: #fff; border: 1px solid #e4e4e0; border-radius: 14px; padding: 20px; }}
-.big {{ font-size: 88px; font-weight: 800; line-height: 1; min-width: 90px; text-align: center; }}
-h1 {{ font-size: 24px; margin: 0 0 4px; }}
-h2 {{ font-size: 19px; margin: 32px 0 10px; }}
-.muted {{ color: #66665f; font-size: 14px; }}
-.privacy {{ margin-top: 8px; font-size: 14px; background: #eef6ee; color: #1f4d2a; border-radius: 8px; padding: 6px 10px; display: inline-block; }}
-.grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }}
-.card {{ background: #fff; border: 1px solid #e4e4e0; border-radius: 12px; padding: 14px 16px; }}
-.card-top {{ display: flex; justify-content: space-between; align-items: start; gap: 8px; }}
-.cat {{ font-weight: 700; }}
-.grade.ng {{ font-size: 15px; font-weight: 700; white-space: nowrap; }}
-.grade {{ font-size: 40px; font-weight: 800; line-height: 1; }}
-.card ul {{ margin: 10px 0 0; padding-left: 18px; font-size: 14px; }}
-.card li {{ margin-bottom: 4px; }}
-li.ok {{ color: #2f6b3a; }}
-ol.fixes {{ background: #fff; border: 1px solid #e4e4e0; border-radius: 12px; padding: 14px 16px 14px 36px; margin: 0; }}
-ol.fixes li {{ margin-bottom: 10px; }}
-table {{ width: 100%; border-collapse: collapse; background: #fff; font-size: 14px; border: 1px solid #e4e4e0; border-radius: 12px; overflow: hidden; }}
-th, td {{ text-align: left; padding: 8px 10px; border-bottom: 1px solid #eee; }}
-th {{ background: #fafaf8; font-weight: 600; }}
-.scroll {{ overflow-x: auto; }}
-code {{ font-size: 13px; word-break: break-all; }}
-details {{ margin-top: 8px; font-size: 14px; }}
-.share {{ max-width: 360px; background: #fff; border: 2px solid #1c1c1a; border-radius: 16px; padding: 18px; }}
-.sc-head {{ font-weight: 700; }}
-.sc-grade {{ font-size: 64px; font-weight: 800; line-height: 1.1; }}
-.sc-row {{ display: flex; justify-content: space-between; font-size: 15px; padding: 2px 0; }}
-.sc-sep {{ border-top: 1px solid #e4e4e0; margin: 8px 0; }}
-.sc-foot {{ margin-top: 10px; font-size: 12px; color: #66665f; }}
-.cta {{ background: #1c1c1a; color: #fff; border-radius: 14px; padding: 20px; margin-top: 32px; }}
-.cta a {{ color: #fff; font-weight: 700; }}
-.cta p {{ margin: 6px 0; }}
-footer {{ margin-top: 24px; }}
-</style></head>
+<meta name="color-scheme" content="light only">
+<title>Agent Report Card: {e(letter)}</title>
+<style>{REPORT_CSS}</style></head>
 <body><main>
-<header>
-  <div class="big" style="color:{GRADE_COLOR[o['letter']]}">{e(o['letter'])}</div>
+<div class="topbar">
+  <span class="brand">{LOGO_SVG}Agent Report Card</span>
+  <span class="by">by Taylor at <a href="https://withmana.ai">Mana</a></span>
+</div>
+
+<header class="sheet hero {gcls}">
+  <div class="mark">
+    <svg viewBox="0 0 120 120" aria-hidden="true"><circle class="ring-track" cx="60" cy="60" r="52" fill="none" stroke-width="7"/>
+    <circle class="ring-fill" cx="60" cy="60" r="52" fill="none" stroke-width="7" stroke-linecap="round" stroke-dasharray="{dash}"/></svg>
+    <div class="letter">{e(letter)}</div>
+  </div>
   <div>
-    <h1>Your AI coding setup report card</h1>
-    <div class="muted">Checked {e(r['date'])} · Tools found: {e(tools)} · Score {o['score']:.0f} of 100</div>
-    <div class="privacy">Made on your computer. Nothing was uploaded or sent anywhere.</div>
+    <p class="eyebrow">Overall grade</p>
+    <h1>Your AI coding setup gets {article} <em>{e(letter)}</em>.</h1>
+    <ul class="meta"><li>Score <b>{score:.0f}</b> of 100</li><li>{e(tools)}</li><li>Checked {e(_nice_date(r['date']))}</li></ul>
+    <div class="trust">{LOCK_SVG}Made on your computer. Nothing was uploaded or sent anywhere.</div>
     {caps}
   </div>
+  <ul class="subjects" aria-label="Grades by area">{subjects}</ul>
 </header>
 
+<section>
 <h2>Fix these first</h2>
-<ol class="fixes">{fixes}</ol>
+<ol class="sheet fixes">{fixes}</ol>
+</section>
 
-<h2>Grades by area</h2>
-<div class="grid">{''.join(cat_cards)}</div>
+<section>
+<h2>Grades by area <small>weighted to make the overall grade</small></h2>
+<ul class="sheet areas">{''.join(areas)}</ul>
+</section>
 
 {notes}
 
+<section>
 <h2>What we looked at</h2>
-<div class="scroll"><table><tr><th>Rules file</th><th>Read by</th><th>Words</th><th>Tokens (about)</th><th>Repeated lines</th></tr>{rf_rows}</table></div>
-<details><summary>Show file locations</summary><ul>{rf_paths or '<li>None</li>'}</ul><p class="muted">Project checked: <code>{e(r['project_path'])}</code></p></details>
-<div class="scroll" style="margin-top:12px"><table><tr><th>Tool</th><th>Skills on</th><th>Plugins</th><th>MCP servers</th><th>Loaded before you type (tokens, about)</th></tr>{ctx_rows or '<tr><td colspan=5>No tool settings found.</td></tr>'}</table></div>
+<div class="tables">
+<div class="sheet panel scroll"><table><tr><th>Rules file</th><th>Read by</th><th class="n">Words</th><th class="n">Tokens (about)</th><th class="n">Repeated lines</th></tr>{rf_rows}</table></div>
+<div class="sheet panel scroll"><table><tr><th>Tool</th><th class="n">Skills on</th><th class="n">Plugins</th><th class="n">MCP servers</th><th class="n">Loaded before you type (tokens, about)</th></tr>{ctx_rows or '<tr><td colspan=5>No tool settings found.</td></tr>'}</table></div>
+</div>
 {cap_notes}
+<details><summary>Show file locations</summary><ul>{rf_paths or '<li>None</li>'}</ul><p>Project checked: <code>{e(r['project_path'])}</code></p></details>
+</section>
 
+<section>
 <h2>Share your grade</h2>
-<p class="muted">This card shows only grades and counts. No file names, folder names, project names or file contents. Screenshot it if you want to share.</p>
-{share_card_html(r['share'])}
+<p class="muted share-intro">This card shows only grades and counts. No file names, folder names, project names or file contents. Screenshot it to share.</p>
+{share_card_html(r['share'], o['score'])}
+</section>
 
 <div class="cta">
-  <p><a href="{e(cfg['setup_day_url'])}">Want this fixed for you in a day? Setup Day</a></p>
-  <p>Setting up a whole team? Ask about the <a href="{e(cfg['bootcamp_url'])}">Mana AI Bootcamp</a>.</p>
+  <div>
+    <p class="lead">Want this fixed for you in a day?</p>
+    <p class="sub">Setting up a whole team? Ask about the <a href="{e(cfg['bootcamp_url'])}">Mana AI Bootcamp</a>.</p>
+  </div>
+  <a class="btn" href="{e(cfg['setup_day_url'])}">See Setup Day</a>
 </div>
 
-<footer class="muted">
+<footer>
   <p>How grades work: five areas are scored from 0 to 100 and weighted (rules files 30%, safety 25%, context load 20%, project setup 15%, memory 10%).
   An area marked "not graded" is left out and the rest are re-weighted.
   A is 90 or more, B 80, C 70, D 60, below that F. The same setup always gets the same scores. Your AI's read of your rules can move the overall grade by one letter at most.</p>
