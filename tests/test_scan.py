@@ -50,6 +50,87 @@ class ScannerTests(unittest.TestCase):
         self.assertIn("stale", ids)
         self.assertGreater(r["categories"]["rules"]["score"], 0)
 
+    def test_claude_memory_for_project_alias_is_not_global(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            home = root / "home"
+            project = root / "my project"
+            project.mkdir()
+            alias = root / "alias"
+            alias.symlink_to(project, target_is_directory=True)
+            slug = re.sub(r"[^A-Za-z0-9]", "-", str(project))
+            projects = home / ".claude" / "projects"
+            memory = projects / slug / "memory"
+            memory.mkdir(parents=True)
+            index = memory / "MEMORY.md"
+            index.write_text("Project note\n")
+
+            for path in (project, alias, alias / ".." / project.name):
+                with self.subTest(path=path):
+                    r = scan.scan(home, path, TODAY)
+                    self.assertTrue(r["claude"]["project_memory"])
+                    self.assertEqual(r["categories"]["memory"]["score"], 75)
+
+            other_memory = projects / "another-project" / "memory"
+            other_memory.mkdir(parents=True)
+            (other_memory / "notes.md").mkdir()
+            r = scan.scan(home, project, TODAY)
+            self.assertEqual(r["claude"]["memory_files"], 1)
+            self.assertEqual(r["categories"]["memory"]["score"], 75)
+
+            (other_memory / "MEMORY.md").write_text("Another project note\n")
+            r = scan.scan(home, project, TODAY)
+            self.assertEqual(r["categories"]["memory"]["score"], 100)
+
+            index.write_text("Project note\n" * 201)
+            r = scan.scan(home, alias, TODAY)
+            self.assertEqual(r["categories"]["memory"]["score"], 85)
+            self.assertIn("memory-index-long", {f["id"] for f in r["findings"]})
+
+    def test_codex_memory_counts_across_projects(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home, project = root / "home", root / "project"
+            memory = home / ".codex" / "memories"
+            memory.mkdir(parents=True)
+            project.mkdir()
+            (memory / "memory_summary.md").write_text("Saved Codex memory\n")
+            r = scan.scan(home, project, TODAY)
+            self.assertEqual(r["codex"]["memory_files"], 1)
+            self.assertEqual(r["categories"]["memory"]["score"], 60)
+
+    def test_empty_or_docs_only_test_directory_gets_no_credit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home, project = root / "home", root / "project"
+            tests = project / "tests"
+            tests.mkdir(parents=True)
+            (project / "package.json").write_text("{}")
+            for populated in (False, True):
+                with self.subTest(populated=populated):
+                    if populated:
+                        (tests / "README.md").write_text("How to run tests\n")
+                    r = scan.scan(home, project, TODAY)
+                    self.assertFalse(r["project"]["tests"])
+                    self.assertIn("missing-tests", {f["id"] for f in r["findings"]})
+
+    def test_small_code_project_with_tests_is_graded_for_tests_and_ci(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home, project = root / "home", root / "project"
+            tests = project / "tests"
+            tests.mkdir(parents=True)
+            (project / "app.py").write_text("VALUE = 1\n")
+            (tests / "test_app.py").write_text("from app import VALUE\n\ndef test_value():\n    assert VALUE == 1\n")
+            r = scan.scan(home, project, TODAY)
+            ids = {f["id"] for f in r["findings"]}
+            self.assertTrue(r["project"]["code_project"])
+            self.assertTrue(r["project"]["tests"])
+            self.assertTrue(r["categories"]["structure"]["graded"])
+            self.assertEqual(r["categories"]["structure"]["score"], 25)
+            self.assertIn("missing-ci", ids)
+            self.assertNotIn("missing-tests", ids)
+
     def test_deterministic(self):
         a = self.run_scan("messy")
         b = self.run_scan("messy")

@@ -465,7 +465,7 @@ def count_md(dirpath: Path) -> int:
     if not is_dir(dirpath):
         return 0
     try:
-        return sum(1 for k in os.listdir(dirpath) if k.endswith(".md"))
+        return sum(1 for k in os.listdir(dirpath) if k.endswith(".md") and is_file(dirpath / k))
     except OSError:
         return 0
 
@@ -574,13 +574,19 @@ def collect_claude(home: Path, project: Path, pretty: Pretty) -> dict:
                     mem_dirs.append(md)
         except OSError:
             pass
-    slug = re.sub(r"[^A-Za-z0-9]", "-", str(project))
-    proj_mem = proj_root / slug / "memory"
-    mem_files = 0
-    for md in mem_dirs:
-        mem_files += count_md(md)
-    index = proj_mem / "MEMORY.md"
-    index_lines = len(read_text(index).splitlines()) if is_file(index) else 0
+    # Match both the normalized input path and the physical directory.
+    project_paths = {os.path.normpath(project), realpath(project)}
+    project_mem_dirs = {
+        realpath(proj_root / re.sub(r"[^A-Za-z0-9]", "-", p) / "memory")
+        for p in project_paths
+    }
+    memory_counts = {realpath(md): count_md(md) for md in mem_dirs}
+    project_mem_files = sum(memory_counts.get(md, 0) for md in project_mem_dirs)
+    mem_files = sum(memory_counts.values())
+    index_lines = max(
+        (len(read_text(Path(md) / "MEMORY.md").splitlines()) for md in project_mem_dirs),
+        default=0,
+    )
 
     return {
         "present": present,
@@ -594,7 +600,8 @@ def collect_claude(home: Path, project: Path, pretty: Pretty) -> dict:
         "settings_files": settings_files,
         "memory_dirs": len(mem_dirs),
         "memory_files": mem_files,
-        "project_memory": is_dir(proj_mem) and count_md(proj_mem) > 0,
+        "global_memory_files": mem_files - project_mem_files,
+        "project_memory": project_mem_files > 0,
         "project_memory_index_lines": index_lines,
     }
 
@@ -695,6 +702,7 @@ CODE_MARKERS = ["package.json", "pyproject.toml", "requirements.txt", "setup.py"
 SKIP_DIRS = {"node_modules", ".git", ".venv", "venv", "dist", "build", "__pycache__", ".next", "target", "vendor", "Pods"}
 TEST_DIR_NAMES = {"test", "tests", "__tests__", "spec", "specs", "e2e"}
 TEST_FILE_RX = re.compile(r"(^test_.*\.py$|.*_test\.(py|go|rb|exs)$|.*\.(test|spec)\.[jt]sx?$|.*Tests?\.swift$)")
+SOURCE_EXTENSIONS = {".py", ".js", ".jsx", ".ts", ".tsx", ".go", ".rb", ".rs", ".swift", ".java", ".kt", ".cs", ".exs", ".php"}
 
 
 def collect_project(project: Path, home: Path) -> dict:
@@ -717,32 +725,33 @@ def collect_project(project: Path, home: Path) -> dict:
     source_files = 0
     if is_dir(project) and not same_as_home:
         budget = 6000
-        stack = [(project, 0)]
+        stack = [(project, 0, False)]
         while stack and budget > 0 and not tests:
-            d, depth = stack.pop()
+            d, depth, in_test_dir = stack.pop()
             try:
                 kids = sorted(os.listdir(d))
             except OSError:
                 continue
             for k in kids:
+                if budget <= 0:
+                    break
                 budget -= 1
                 if k in SKIP_DIRS or k.startswith("."):
                     continue
                 p = d / k
                 if is_dir(p):
-                    if k.lower() in TEST_DIR_NAMES:
+                    test_dir = k.lower() in TEST_DIR_NAMES
+                    if depth < 3 or (depth == 3 and test_dir):
+                        stack.append((p, depth + 1, in_test_dir or test_dir))
+                elif is_file(p):
+                    is_source = p.suffix in SOURCE_EXTENSIONS
+                    if TEST_FILE_RX.match(k) or (in_test_dir and is_source):
                         tests = True
                         break
-                    if depth < 3:
-                        stack.append((p, depth + 1))
-                else:
-                    if TEST_FILE_RX.match(k):
-                        tests = True
-                        break
-                    if k.endswith((".py", ".js", ".ts", ".tsx", ".go", ".rb", ".rs", ".swift", ".java", ".kt")):
+                    if is_source:
                         source_files += 1
     out["tests"] = tests
-    if source_files >= 5:
+    if tests or source_files >= 5:
         out["code_project"] = True
 
     env_exposed = False
@@ -952,13 +961,13 @@ def score_context(claude: dict, codex: dict, hosts: list[str], rules_tokens: dic
 
 
 def score_memory(claude: dict, codex: dict, project: dict, hosts: list[str], f: Findings) -> float:
-    global_mem = claude["memory_files"] > 0 or codex["memory_files"] > 0
+    global_mem = claude["global_memory_files"] > 0 or codex["memory_files"] > 0
     proj_mem = claude["project_memory"] or project["agent_docs"]
     if not global_mem and not proj_mem:
         f.add("memory", "no-memory", 80, "No memory or notes system found. Your AI starts from zero every session.",
               "Turn on memory (Claude Code auto memory or Codex memories), or keep a short notes file the AI updates as it learns.")
         return 20.0
-    score = 60.0 if global_mem and not proj_mem else (75.0 if proj_mem and not global_mem else 95.0)
+    score = 60.0 if global_mem and not proj_mem else (75.0 if proj_mem and not global_mem else 100.0)
     if not proj_mem:
         f.add("memory", "no-project-memory", 25, "Memory is on, but nothing is saved for this project.",
               "Give this project a docs or notes folder the AI can read, so lessons stick to the project.")
@@ -971,7 +980,7 @@ def score_memory(claude: dict, codex: dict, project: dict, hosts: list[str], f: 
               "Shorten the memory index to under 200 lines and move details into topic files.")
     if score >= 90:
         f.add("memory", "memory-ok", 0, "Memory is in use.", good=True)
-    return max(0.0, min(100.0, score + (5 if score >= 95 else 0)))
+    return score
 
 
 DANGER_ALLOW = [
